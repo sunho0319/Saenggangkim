@@ -338,7 +338,7 @@ let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{
 },150)});
 
 /* ---------- 자동 녹화: 첫 숫자를 누르는 순간부터 그래픽 완성까지 ----------
-   그래픽이 다 쌓이고 2초 뒤 "팔로워 그래픽을 저장하시겠습니까?" → Yes면 영상 저장 */
+   그래픽이 다 쌓이고 1초 뒤 "팔로워 그래픽을 저장하시겠습니까?" → Yes면 영상 저장 */
 const ask=document.getElementById('ask'), askYes=document.getElementById('askYes'), askNo=document.getElementById('askNo');
 let rec=null, recRAF=0, recStopT=0, recFile=null, recWant=false;
 const rcv=document.createElement('canvas'), rctx=rcv.getContext('2d');
@@ -402,8 +402,8 @@ inp.addEventListener('keydown',e=>{
   if(state==='edit'&&!rec&&!inp.value&&/^\d$/.test(e.key)){e.preventDefault();startRec();const k=e.key;setTimeout(()=>{inp.value=fmt(inp.value+k);fit()},350)}
 },true);
 inp.addEventListener('input',()=>{if(state==='edit'&&!rec&&inp.value)startRec()});   // 모바일 키패드
-// 그래픽이 완성되면 2초 뒤 녹화 종료 → 저장 여부 묻기
-const _done=()=>{if(rec&&state==='shown'&&!recWant){clearTimeout(recStopT);recStopT=setTimeout(()=>{recWant=true;rec.stop()},2000)}};
+// 그래픽이 완성되면 1초 뒤 녹화 종료 → 저장 여부 묻기
+const _done=()=>{if(rec&&state==='shown'&&!recWant){clearTimeout(recStopT);recStopT=setTimeout(()=>{recWant=true;rec.stop()},1000)}};
 
 sizeCanvas(innerHeight);fit();inp.focus();
 fontReady().then(()=>{
