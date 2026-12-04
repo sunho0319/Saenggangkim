@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>팔로워</title>
+<style>
+@font-face{font-family:"KoPubB";src:url(/follower/fonts/KoPubBatangBold-sub2.woff2) format("woff2");font-weight:700;font-display:block}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#fff;color:#111;overflow-x:hidden}
+body{font-family:"KoPubB","KoPubWorld Batang Pro","Nanum Myeongjo",serif;-webkit-font-smoothing:antialiased}
+canvas{position:absolute;left:0;top:0;display:block}
+#stage{position:relative;width:100%;min-height:100%}
+#label{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:baseline;white-space:nowrap;
+  font-size:clamp(20px,2vw,30px);font-weight:700;letter-spacing:-.01em;transform-origin:0 50%;z-index:2;cursor:text;
+  transition:transform .9s cubic-bezier(.65,0,.2,1)}
+#label.placed{position:absolute}
+#label span{padding-right:.28em}
+#n{font:inherit;color:#FF7E96;-webkit-text-fill-color:#FF7E96;opacity:1;border:0;outline:0;background:transparent;padding:0;margin:0;caret-color:#FF7E96;width:2px;min-width:2px;letter-spacing:inherit}
+#n::selection{background:#e8e8e8}
+#notice{position:fixed;inset:0;display:flex;flex-direction:column;gap:.9em;align-items:center;justify-content:center;padding:0 24px;text-align:center;font-size:clamp(16px,1.45vw,21px);color:#111;opacity:0;pointer-events:none;transition:opacity .5s;z-index:3;word-break:keep-all;line-height:1.6}
+#notice .warn{width:1.5em;height:1.5em;display:block;color:#FF7E96}
+#notice.on{opacity:1;pointer-events:auto;cursor:text}
+#label.hide{opacity:0;transition:opacity .35s}
+#measure{position:absolute;visibility:hidden;white-space:pre;font:inherit}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv" aria-hidden="true"></canvas>
+  <label id="label" for="n"><span>팔로워</span><input id="n" type="text" inputmode="numeric" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="팔로워 숫자 입력" maxlength="11"><i id="measure"></i></label>
+  <div id="notice" role="status"><svg class="warn" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 22 20.5H2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 9.5v5.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17.6" r="1.05" fill="currentColor"/></svg><p>앗, 이미 마이크로 인플루언서의 범위를 넘어섰네요!<br>해당 서비스는 팔로워 10만 명 미만의 나노, 마이크로 인플루언서를 위해 설계되었습니다.</p></div>
+</div>
+<script>
+const label=document.getElementById('label'), inp=document.getElementById('n'), meas=document.getElementById('measure');
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d'), stage=document.getElementById('stage');
+const base=document.createElement('canvas'), bctx=base.getContext('2d');
+const MAX=100000;
+const notc=document.getElementById('notice');
+function notice(){
+  cancelAnimationFrame(anim);state='notice';inp.blur();inp.readOnly=true;layout=null;sizeCanvas(innerHeight);
+  label.classList.add('hide');setTimeout(()=>notc.classList.add('on'),250);
+}
+notc.addEventListener('click',()=>edit(true));
+let layout=null, anim=0, state='edit';
+
+/* ---------- 입력 ---------- */
+const fmt=v=>v.replace(/\D/g,'').replace(/^0+/,'').replace(/\B(?=(\d{3})+(?!\d))/g,',');
+const num=()=>parseInt(inp.value.replace(/\D/g,''))||0;
+function fit(){meas.textContent=inp.value||'';inp.style.width=Math.max(2,meas.getBoundingClientRect().width+2)+'px'}
+inp.addEventListener('input',()=>{const p=inp.value.length-inp.selectionStart;inp.value=fmt(inp.value);fit();const c=Math.max(0,inp.value.length-p);inp.setSelectionRange(c,c)});
+inp.addEventListener('keydown',e=>{
+  if(e.key==='Enter'||e.keyCode===13){e.preventDefault();e.stopPropagation();go()}
+  if(e.key==='Escape'){inp.value='';fit()}
+});
+inp.addEventListener('blur',()=>{if(state==='edit'&&num()>0&&matchMedia('(hover:none)').matches)go()}); // 모바일: 키보드 닫으면 실행
+label.addEventListener('click',()=>{if(state!=='edit')edit(true)});
+addEventListener('keydown',e=>{
+  if(state==='edit'||e.target===inp||e.metaKey||e.ctrlKey)return;
+  if(/^\d$/.test(e.key)){e.preventDefault();edit(false,e.key)}
+  else if(e.key==='Backspace'||e.key==='Enter'){e.preventDefault();edit(true)}
+  else if(e.key==='Escape'){edit(false,'')}
+});
+
+/* ---------- 같은 숫자 → 같은 모양 ---------- */
+function rng(seed){let a=seed>>>0||1;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const hash=n=>{let h=Math.imul(n,2654435761)>>>0;h^=h>>>16;h=Math.imul(h,0x45d9f3b)>>>0;return (h^h>>>16)>>>0};
+
+/* ---------- 모양: 격자(행·열)는 유지, 숫자마다 전부 다른 그림 ----------
+   1) 기본 모양 13가지 중 하나(+ 절반은 두 모양을 섞음)
+   2) 모양마다 비율·굵기·주파수 등 세부값을 숫자로부터 생성
+   3) 회전·뒤집기·늘이기 + 가장자리 일렁임(노이즈)
+   → 같은 숫자는 항상 같은 그림, 숫자가 다르면 그림도 다름 */
+const SHAPES={
+  code(r,C,R){const L=[];let y=0;while(y<R){const h=2+Math.floor(r()*Math.max(2,R*.08)),l=.3+r()*.7;for(let k=0;k<h&&y<R;k++,y++)L.push(l)}
+    return(xn,yn)=>xn/L[Math.min(R-1,Math.round(yn*(R-1)))]},
+  disc(r){const e=.6+r()*1;return(xn,yn,u,v)=>u*u+v*v*e*e},
+  superellipse(r){const q=.55+r()*1.6;return(xn,yn,u,v)=>Math.pow(Math.abs(u),q)+Math.pow(Math.abs(v),q)},
+  block(r){const a=.6+r()*.9;return(xn,yn,u,v)=>Math.max(Math.abs(u)*a,Math.abs(v))},
+  ring(r){const r0=.3+r()*.5,e=.75+r()*.5;return(xn,yn,u,v)=>Math.abs(Math.hypot(u,v*e)-r0)},
+  pyramid(r){const k=.5+r()*.9,m=.35+r()*.7,o=(r()-.5)*.6;return(xn,yn,u,v)=>Math.abs(u-o)*k-v*m},
+  wave(r){const A=.08+r()*.3,f=1.2+r()*5,ph=r()*6.3;return(xn,yn,u,v)=>-v+A*Math.sin(u*f+ph)},
+  skyline(r,C){const H=[];let x=0;while(x<C){const w=2+Math.floor(r()*Math.max(3,C*.09)),h=.2+r()*.8;for(let k=0;k<w&&x<C;k++,x++)H.push(h)}
+    return(xn,yn)=>(1-yn)/H[Math.min(C-1,Math.round(xn*(C-1)))]},
+  plus(r){const t=.08+r()*.35;return(xn,yn,u,v)=>Math.min(Math.abs(u),Math.abs(v))+t*Math.max(Math.abs(u),Math.abs(v))},
+  cross(r){const t=.08+r()*.3;return(xn,yn,u,v)=>Math.min(Math.abs(u-v),Math.abs(u+v))+t*Math.max(Math.abs(u),Math.abs(v))},
+  hourglass(r){const k=.5+r()*.6,c=r()*.4;return(xn,yn,u,v)=>Math.abs(u)-Math.abs(v)*k+c*v*v},
+  stairs(r){const n=3+Math.floor(r()*6);return(xn,yn)=>Math.ceil(xn*n+1e-6)/n-Math.floor((1-yn)*n)/n+xn*.01},
+  blob(r){const f=noiseField(r,3+Math.floor(r()*4));return(xn,yn,u,v)=>Math.hypot(u,v)+.9*f(xn,yn)},
+};
+const NAMES=Object.keys(SHAPES);
+// 부드러운 값 노이즈 (숫자마다 다른 일렁임)
+function noiseField(r,g){const V=Array.from({length:(g+1)*(g+1)},()=>r());
+  return(x,y)=>{x*=g;y*=g;const i=Math.min(g-1,x|0),j=Math.min(g-1,y|0),fx=x-i,fy=y-j,sx=fx*fx*(3-2*fx),sy=fy*fy*(3-2*fy),q=k=>V[k];
+    const a=q(j*(g+1)+i),b=q(j*(g+1)+i+1),c=q((j+1)*(g+1)+i),d=q((j+1)*(g+1)+i+1);return a+(b-a)*sx+(c-a)*sy+(a-b-c+d)*sx*sy}}
+const rankNorm=A=>{const n=A.length,idx=Uint32Array.from({length:n},(_,k)=>k).sort((a,b)=>A[a]-A[b]),out=new Float32Array(n);for(let k=0;k<n;k++)out[idx[k]]=k/n;return out};
+function shapeRecipe(N){
+  const r=rng(hash(N)+7);
+  const A=NAMES[Math.floor(r()*NAMES.length)];
+  let B=NAMES[Math.floor(r()*NAMES.length)];if(B===A)B=NAMES[(NAMES.indexOf(A)+1)%NAMES.length];
+  return {r,A,B,mix:r()<.45?0:.18+r()*.45,rot:r()<.35?0:r()*Math.PI*2,flipX:r()<.5,flipY:r()<.25,stretch:.75+r()*.6,
+    nAmp:r()*.16,nFreq:2+Math.floor(r()*5)};
+}
+// 화면의 라벨과 똑같이 잼: '팔로워' + 간격(.28em) + 숫자의 실제 잉크 끝까지
+function measureLabel(N,fs){ctx.font=`700 ${fs}px KoPubB`;const m=ctx.measureText(fmt(String(N)));return ctx.measureText('팔로워').width+fs*.28+(m.actualBoundingBoxRight||m.width)}
+
+/* ---------- 특별한 숫자: 정해둔 그림으로 ---------- */
+const SPECIAL={633:'chicken'};
+const ANCHOR={chicken:[.07,-.4,.54]};   // [가로 중심, 세로 중심, 최대 폭] — 닭 등 바로 위
+// 닭 실루엣 (signed distance: 안쪽 음수). 왼쪽을 보는 닭
+const ell=(u,v,cx,cy,rx,ry)=>(Math.hypot((u-cx)/rx,(v-cy)/ry)-1)*Math.min(rx,ry);
+const seg=(u,v,ax,ay,bx,by,r)=>{const px=u-ax,py=v-ay,dx=bx-ax,dy=by-ay,h=Math.max(0,Math.min(1,(px*dx+py*dy)/(dx*dx+dy*dy)));return Math.hypot(px-dx*h,py-dy*h)-r};
+const SDF={
+  chicken(u,v){
+    let d=ell(u,v,.08,.16,.6,.43);                       // 몸통
+    d=Math.min(d,ell(u,v,-.36,-.16,.22,.32));             // 목
+    d=Math.min(d,ell(u,v,-.48,-.46,.23,.22));             // 머리
+    d=Math.min(d,ell(u,v,-.62,-.7,.085,.11),ell(u,v,-.48,-.8,.09,.12),ell(u,v,-.34,-.7,.085,.11)); // 볏
+    d=Math.min(d,ell(u,v,-.78,-.42,.13,.055));            // 부리
+    d=Math.min(d,ell(u,v,-.6,-.24,.055,.1));              // 턱볏
+    d=Math.min(d,ell(u,v,.62,-.2,.16,.36),ell(u,v,.5,-.34,.12,.3),ell(u,v,.74,-.02,.12,.24)); // 꼬리
+    d=Math.min(d,seg(u,v,-.02,.5,-.06,.86,.04),seg(u,v,.22,.5,.2,.86,.04));                  // 다리
+    d=Math.min(d,seg(u,v,-.2,.88,.06,.88,.035),seg(u,v,.06,.88,.34,.88,.035));              // 발
+    d=Math.max(d,-(Math.hypot(u+.53,v+.5)-.045));         // 눈(구멍)
+    return d;
+  }
+};
+function buildSpecial(N,p,name){
+  const f=SDF[name], mob=innerWidth<700;
+  let A=0;for(let v=-1.3;v<1.3;v+=.01)for(let u=-1.3;u<1.3;u+=.01)if(f(u,v)<0)A++;A*=1e-4;
+  const s=Math.sqrt(N/A), C=Math.ceil(2.7*s), R=Math.ceil(2.7*s), cx=C/2, cy=R/2;
+  const P=new Float32Array(C*R);for(let y=0;y<R;y++)for(let x=0;x<C;x++)P[y*C+x]=f((x+.5-cx)/s,(y+.5-cy)/s);
+  const idx=Uint32Array.from({length:C*R},(_,k)=>k).sort((a,b)=>P[a]-P[b]);
+  const fs=Math.max(mob?20:24,Math.min(p*2.45,64));
+  const an=ANCHOR[name];  // 라벨 자리 (도형 좌표)
+  return {sel:Array.from(idx.subarray(0,N)),C,R,fs,lw:measureLabel(N,fs),box:null,anchor:an?{c:cx+an[0]*s,r:cy+an[1]*s,w:an[2]*s}:null};
+}
+function buildCells(N,p,name){
+  if(SPECIAL[N])return buildSpecial(N,p,SPECIAL[N]);
+  const W=innerWidth,H=innerHeight,mob=W<700;
+  const Wav=W*(mob?.9:.7), Hav=H*(mob?.66:.84);
+  const aspect=Wav/Hav;
+  const k=name==='ring'||name==='blob'?3:2.4;
+  const C=Math.max(2,Math.ceil(Math.sqrt(N*k*aspect))), R=Math.max(2,Math.ceil(N*k/C));
+  const rc=shapeRecipe(N), rand=rc.r;
+  const fA=SHAPES[rc.A](rand,C,R), fB=rc.mix?SHAPES[rc.B](rand,C,R):null, nz=noiseField(rand,rc.nFreq);
+  const s=Math.min(C,R)/2, cx=(C-1)/2, cy=(R-1)/2, co=Math.cos(rc.rot), si=Math.sin(rc.rot);
+  const PA=new Float32Array(C*R), PB=fB?new Float32Array(C*R):null;
+  for(let y=0;y<R;y++)for(let x=0;x<C;x++){
+    let xn=x/Math.max(1,C-1), yn=y/Math.max(1,R-1); if(rc.flipX)xn=1-xn; if(rc.flipY)yn=1-yn;
+    const u0=(xn*(C-1)-cx)/s, v0=(yn*(R-1)-cy)/s, u=(u0*co-v0*si)*rc.stretch, v=(u0*si+v0*co)/rc.stretch, i=y*C+x;
+    PA[i]=fA(xn,yn,u,v); if(PB)PB[i]=fB(xn,yn,u,v);
+  }
+  let P=rankNorm(PA);
+  if(PB){const Q=rankNorm(PB);for(let i=0;i<P.length;i++)P[i]=P[i]*(1-rc.mix)+Q[i]*rc.mix}
+  for(let y=0;y<R;y++)for(let x=0;x<C;x++){const i=y*C+x;P[i]+=rc.nAmp*nz(x/Math.max(1,C-1),y/Math.max(1,R-1))+rand()*1e-5}
+  // 라벨 크기(칸 단위)
+  const fs=Math.max(mob?20:24,Math.min(p*2.45,64)), lw=measureLabel(N,fs);
+  const lc=Math.ceil(lw/p)+2, lr=Math.max(3,Math.ceil(fs*1.35/p)+1);
+  const pick=excl=>{
+    const idx=[];for(let i=0;i<C*R;i++){if(excl){const x=i%C,y=(i/C)|0;if(x>=excl.c&&x<excl.c+excl.w&&y>=excl.r&&y<excl.r+excl.h)continue}idx.push(i)}
+    idx.sort((a,b)=>P[a]-P[b]);return idx.slice(0,N);
+  };
+  let sel=pick(null), box=null;
+  if(lc*lr<N*.4&&lc<C-2&&lr<R-2){
+    // 라벨 자리: 점 덩어리의 무게중심 (링은 가운데 구멍)
+    let mx=0,my=0;for(const i of sel){mx+=i%C;my+=(i/C)|0}mx/=sel.length;my/=sel.length;
+    if(name==='code'){mx=Math.min(C-lc-1,C*.22+lc/2)}
+    box={c:Math.max(0,Math.min(C-lc,Math.round(mx-lc/2))),r:Math.max(0,Math.min(R-lr,Math.round(my-lr/2))),w:lc,h:lr};
+    sel=pick(box);
+  }
+  return {sel,C,R,fs,lw,box};
+}
+
+function makeLayout(N){
+  const W=innerWidth,H=innerHeight,mob=W<700;
+  const Wav=W*(mob?.9:.7), Hav=H*(mob?.66:.84);
+  const rc0=shapeRecipe(N), name=SPECIAL[N]||rc0.A;
+  let p=Math.min(mob?18:24,Math.sqrt(Wav*Hav*.42/N)), B;
+  for(let it=0;it<3;it++){
+    B=buildCells(N,p,name);
+    // 실제로 쓰인 영역에 맞춰 점 간격 조정
+    let x0=1e9,x1=-1,y0=1e9,y1=-1;
+    for(const i of B.sel){const x=i%B.C,y=(i/B.C)|0;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}
+    if(B.box){x0=Math.min(x0,B.box.c);x1=Math.max(x1,B.box.c+B.box.w-1);y0=Math.min(y0,B.box.r);y1=Math.max(y1,B.box.r+B.box.h-1)}
+    B.bb={x0,x1,y0,y1};
+    const np=Math.min(mob?18:24,Wav/(x1-x0+1),Hav/(y1-y0+1));
+    if(Math.abs(np-p)/p<.12){p=Math.max(1.2,Math.min(p,np));break}
+    p=Math.max(1.2,np);
+  }
+  const {sel,C,box,bb,anchor}=B;
+  let fs=Math.max(mob?20:24,Math.min(p*2.45,64)), lw=measureLabel(N,fs);
+  if(anchor&&lw>anchor.w*p){fs*=anchor.w*p/lw;lw=measureLabel(N,fs)}   // 등 위 공간에 맞춰 축소
+  const fw=(bb.x1-bb.x0+1)*p, fh=(bb.y1-bb.y0+1)*p;
+  let ox=Math.round((W-fw)/2)-bb.x0*p, oy=Math.round((H-fh)/2)-bb.y0*p;
+  let lx,ly;
+  if(anchor){lx=ox+anchor.c*p-lw/2; ly=oy+anchor.r*p}
+  else if(box){lx=ox+(box.c+box.w/2)*p-lw/2; ly=oy+(box.r+box.h/2)*p}
+  else{ // 점이 적으면 라벨은 점 위에
+    oy+=fs*1.3; lx=Math.round((W-lw)/2); ly=oy+bb.y0*p-fs*.95;
+  }
+  const n=sel.length, tx=new Float32Array(n), ty=new Float32Array(n);
+  for(let k=0;k<n;k++){const i=sel[k];tx[k]=ox+(i%C)*p+p/2;ty[k]=oy+((i/C)|0)*p+p/2}
+  if(anchor){ // 글씨 주변 여백을 좌·우·아래 모두 같게 맞춤
+    const rad=p*.38;
+    for(let it=0;it<4;it++){
+      const gh=fs*.9;                         // 글자 실제 높이(대략)
+      const top=ly-gh/2-p*.9, bot=ly+gh/2+p*.9, cxl=lx+lw/2;   // 대각선으로 가까운 점까지 포함
+      let L=-1e9,Rr=1e9,B=1e9;
+      for(let k=0;k<n;k++){
+        const x=tx[k],y=ty[k];
+        if(y+rad>top&&y-rad<bot){if(x<cxl)L=Math.max(L,x+rad);else Rr=Math.min(Rr,x-rad)}
+        if(x+rad>lx&&x-rad<lx+lw&&y>ly)B=Math.min(B,y-rad);
+      }
+      if(L<-1e8||Rr>1e8||B>1e8)break;
+      const g=p*.95;                                         // 좌·우·아래 공통 여백 = 점 간격 1칸
+      if(lw>Rr-L-2*g){fs*=(Rr-L-2*g)/lw;lw=measureLabel(N,fs)}  // 안 들어가면 글씨를 줄임
+      lx=(L+Rr)/2-lw/2; ly=B-g-fs*.45;
+    }
+  }
+  const total=Math.max(H,oy+(bb.y1+1)*p+H*.06);
+  return {N,p,fs,lx,ly,tx,ty,total,name:SPECIAL[N]?name:name+(rc0.mix?'+'+rc0.B:'')};
+}
+
+/* ---------- 그리기 ---------- */
+function sizeCanvas(h){
+  const d=devicePixelRatio||1;stage.style.height=h+'px';
+  for(const c of [cv,base]){c.width=innerWidth*d;c.height=h*d}
+  cv.style.width=innerWidth+'px';cv.style.height=h+'px';
+  ctx.setTransform(d,0,0,d,0,0);bctx.setTransform(d,0,0,d,0,0);
+  ctx.clearRect(0,0,innerWidth,h);bctx.clearRect(0,0,innerWidth,h);
+}
+const dotFn=L=>{const r=L.p*.38,sq=r<1.2;return(c,x,y)=>{if(sq)c.rect(x-r,y-r,r*2,r*2);else{c.moveTo(x+r,y);c.arc(x,y,r,0,Math.PI*2)}}};
+function drawAll(L){const dot=dotFn(L);bctx.fillStyle='#111';bctx.beginPath();for(let i=0;i<L.tx.length;i++)dot(bctx,L.tx[i],L.ty[i]);bctx.fill();ctx.drawImage(base,0,0,innerWidth,L.total)}
+
+function placeLabel(L,animate){
+  const s=L.fs/parseFloat(getComputedStyle(label).fontSize);
+  if(!animate)label.style.transition='none';
+  label.classList.add('placed');label.style.left='0px';label.style.top='0px';
+  label.style.transform=`translate(${L.lx}px,${L.ly}px) translateY(-50%) scale(${s})`;
+  if(!animate){label.offsetHeight;label.style.transition=''}
+}
+const fontReady=()=>Promise.race([document.fonts.load('700 30px KoPubB').catch(()=>{}),new Promise(r=>setTimeout(r,800))]);
+
+function go(){
+  const N=num(); if(!N)return;
+  if(N>MAX){notice();return}   // 10만 초과 → 그래픽 대신 안내 문구
+  inp.value=fmt(String(N));fit();
+  cancelAnimationFrame(anim); state='busy'; inp.blur(); inp.readOnly=true;
+  fontReady().then(()=>{
+    layout=makeLayout(N); sizeCanvas(layout.total);
+    const r=label.getBoundingClientRect();
+    label.style.transition='none';label.classList.add('placed');label.style.left='0px';label.style.top='0px';
+    label.style.transform=`translate(${r.left+scrollX}px,${r.top+scrollY+r.height/2}px) translateY(-50%) scale(1)`;
+    label.offsetHeight;label.style.transition='';
+    requestAnimationFrame(()=>placeLabel(layout,true));
+    scrollTo({top:0});
+    rain(layout);
+  });
+}
+// 점들이 위에서 우수수 떨어져 아래부터 쌓이며 모양을 완성
+function rain(L){
+  const {tx,ty,p}=L, N=tx.length, H=innerHeight, W=innerWidth, Ht=L.total, dot=dotFn(L);
+  let ymin=1e9,ymax=-1e9;for(let i=0;i<N;i++){if(ty[i]<ymin)ymin=ty[i];if(ty[i]>ymax)ymax=ty[i]}
+  const rand=rng(hash(N)+99), g=2400*(H/800), spread=Math.min(2.6,.9+Math.log10(N)*.42), BT=.32, B=Math.max(1.5,p*.55);
+  const st=new Float32Array(N), ft=new Float32Array(N), sy=new Float32Array(N), dx=new Float32Array(N);
+  for(let i=0;i<N;i++){
+    const f=(ymax-ty[i])/Math.max(1,ymax-ymin);                 // 0 = 맨 아래 줄
+    st[i]=f*spread*.72+rand()*spread*.28;
+    sy[i]=-(p+rand()*H*.55);
+    ft[i]=Math.sqrt(2*(ty[i]-sy[i])/g);
+    dx[i]=(rand()-.5)*Math.max(p*5,6);
+  }
+  const order=Uint32Array.from({length:N},(_,k)=>k).sort((a,b)=>st[a]-st[b]);
+  let next=0, active=[], t0=performance.now();
+  bctx.fillStyle='#111';
+  const step=now=>{
+    const t=(now-t0)/1000;
+    while(next<N&&st[order[next]]<=t)active.push(order[next++]);
+    ctx.clearRect(0,0,W,Ht);bctx.beginPath();ctx.beginPath();ctx.fillStyle='#111';
+    const keep=[];
+    for(const k of active){
+      const a=t-st[k];
+      if(a>=ft[k]+BT){dot(bctx,tx[k],ty[k]);continue}
+      let x,y;
+      if(a<ft[k]){const u=a/ft[k];y=sy[k]+.5*g*a*a;x=tx[k]+dx[k]*(1-u)*(1-u)}
+      else{const u=(a-ft[k])/BT;y=ty[k]-B*Math.abs(Math.sin(Math.PI*u*2))*(1-u);x=tx[k]}
+      dot(ctx,x,y);keep.push(k);
+    }
+    bctx.fill();ctx.drawImage(base,0,0,W,Ht);ctx.fill();
+    active=keep;
+    if(next<N||active.length)anim=requestAnimationFrame(step);
+    else{ctx.clearRect(0,0,W,Ht);ctx.drawImage(base,0,0,W,Ht);state='shown'}
+  };
+  anim=requestAnimationFrame(step);
+}
+function edit(select,preset){
+  notc.classList.remove('on');label.classList.remove('hide');
+  cancelAnimationFrame(anim); state='edit'; inp.readOnly=false; layout=null;
+  label.style.transition='opacity .25s';label.style.opacity='0';
+  setTimeout(()=>{
+    sizeCanvas(innerHeight);
+    label.classList.remove('placed');label.style.cssText='transition:none';label.offsetHeight;label.style.cssText='';
+    if(preset!=null)inp.value=preset;
+    fit();inp.focus();if(select)inp.select();
+  },220);
+}
+let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{
+  if(!layout||state==='edit')return;
+  cancelAnimationFrame(anim);layout=makeLayout(layout.N);sizeCanvas(layout.total);drawAll(layout);placeLabel(layout,false);state='shown';
+},150)});
+sizeCanvas(innerHeight);fit();inp.focus();
+fontReady().then(()=>{
+  fit();inp.focus();
+  const h=location.hash.replace(/\D/g,'');   // 예: #635 → 바로 시각화
+  if(h){inp.value=fmt(h);fit();go()}
+});
+</script>
+</body>
+</html>
