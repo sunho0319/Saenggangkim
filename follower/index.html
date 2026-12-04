@@ -366,18 +366,26 @@ function drawFrame(){
 }
 function startRec(){
   const mime=pickMime(); if(!mime||!rcv.captureStream||rec)return;
-  // 고화질: 화면 해상도(최대 2배) 그대로, 가로 최대 2560px, 60fps, 높은 비트레이트
-  const d=Math.max(2,devicePixelRatio||1), sc=Math.min(d,2560/innerWidth,2560/innerHeight*1.78);
-  rcv.width=Math.round(innerWidth*sc/2)*2;rcv.height=Math.round(innerHeight*sc/2)*2;rctx.imageSmoothingQuality='high';
-  const chunks=[];rec=new MediaRecorder(rcv.captureStream(60),{mimeType:mime,videoBitsPerSecond:24e6});
-  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
-  rec.onstop=()=>{
-    cancelAnimationFrame(recRAF);
-    const blob=new Blob(chunks,{type:mime.split(';')[0]}), ext=mime.includes('mp4')?'mp4':'webm';
-    recFile=new File([blob],`follower-${num()||'record'}.${ext}`,{type:blob.type});
-    rec=null; if(recWant){recWant=false;openAsk()}
-  };
-  drawFrame();rec.start(200);
+  // Safari는 문서에 붙어 있는 캔버스만 안정적으로 녹화됨 → 화면 밖에 숨겨서 붙여둠
+  if(!rcv.isConnected){rcv.style.cssText='position:fixed;left:-99999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';document.body.appendChild(rcv)}
+  // 고화질 먼저 시도하고, 기기가 감당 못 하면 한 단계씩 낮춤
+  const tries=[[2560,60,24e6],[1920,30,12e6],[1280,30,6e6]];
+  for(const [maxW,fps,bps] of tries){
+    try{
+      const d=Math.max(2,devicePixelRatio||1), sc=Math.min(d,maxW/innerWidth,maxW/innerHeight*1.78);
+      rcv.width=Math.round(innerWidth*sc/2)*2;rcv.height=Math.round(innerHeight*sc/2)*2;rctx.imageSmoothingQuality='high';
+      const chunks=[], r=new MediaRecorder(rcv.captureStream(fps),{mimeType:mime,videoBitsPerSecond:bps});
+      r.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+      r.onerror=()=>{discardRec()};
+      r.onstop=()=>{
+        cancelAnimationFrame(recRAF);
+        const blob=new Blob(chunks,{type:mime.split(';')[0]}), ext=mime.includes('mp4')?'mp4':'webm';
+        recFile=blob.size?new File([blob],`follower-${num()||'record'}.${ext}`,{type:blob.type}):null;
+        rec=null; if(recWant){recWant=false;if(recFile)openAsk();else idle(SHOW_MS)}
+      };
+      drawFrame();r.start(200);rec=r;return;
+    }catch(err){cancelAnimationFrame(recRAF);console.warn('record fallback',maxW,err)}
+  }
 }
 function discardRec(){clearTimeout(recStopT);recWant=false;if(rec){rec.onstop=()=>{cancelAnimationFrame(recRAF)};if(rec.state!=='inactive')rec.stop();rec=null}}
 function openAsk(){clearTimeout(idleT);ask.classList.add('on');askYes.focus()}
