@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>팔로워</title>
 <style>
-@font-face{font-family:"KoPubB";src:url(/follower/fonts/KoPubBatangBold-sub2.woff2) format("woff2");font-weight:700;font-display:block}
+@font-face{font-family:"KoPubB";src:url(/follower/fonts/KoPubBatangBold-sub4.woff2) format("woff2");font-weight:700;font-display:block}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;background:#fff;color:#111;overflow-x:hidden}
 body{font-family:"KoPubB","KoPubWorld Batang Pro","Nanum Myeongjo",serif;-webkit-font-smoothing:antialiased}
@@ -23,12 +23,26 @@ canvas{position:absolute;left:0;top:0;display:block}
 #notice.on{opacity:1;pointer-events:auto;cursor:text}
 #label.hide{opacity:0;transition:opacity .35s}
 #measure{position:absolute;visibility:hidden;white-space:pre;font:inherit}
+#ask{position:fixed;inset:0;z-index:6;display:flex;align-items:center;justify-content:center;padding:0 20px;opacity:0;pointer-events:none;transition:opacity .4s}
+#ask.on{opacity:1;pointer-events:auto}
+#ask .box{width:min(500px,100%);padding:clamp(24px,2.6vw,36px) clamp(20px,3vw,40px) clamp(20px,2.3vw,30px);text-align:center;border-radius:clamp(20px,2.2vw,30px);
+  background:#fff;border:1px solid #FF7E96;
+  box-shadow:0 10px 40px rgba(0,0,0,.06);transform:translateY(10px) scale(.98);transition:transform .45s cubic-bezier(.2,.7,.2,1)}
+#ask.on .box{transform:none}
+#ask p{font-size:clamp(16px,1.5vw,21px);letter-spacing:-.02em;color:#111}
+#ask .btns{display:flex;gap:clamp(56px,8vw,110px);justify-content:center;margin-top:clamp(14px,1.6vw,20px)}
+#ask button{font:inherit;font-weight:400;font-size:clamp(22px,2.1vw,30px);letter-spacing:-.02em;background:none;border:0;padding:0;color:#111;cursor:pointer;position:relative}
+#ask button.yes{color:#FF7E96}
+#ask button::after{content:"";position:absolute;left:0;right:0;bottom:-.08em;height:1px;background:currentColor;transform:scaleX(0);transition:transform .25s}
+#ask button:hover::after,#ask button:focus-visible::after{transform:scaleX(1)}
+#ask button:focus{outline:none}
 </style>
 </head>
 <body>
 <div id="stage">
   <canvas id="cv" aria-hidden="true"></canvas>
   <label id="label" for="n"><span>팔로워</span><input id="n" type="text" inputmode="numeric" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="팔로워 숫자 입력" maxlength="11"><i id="measure"></i></label>
+  <div id="ask" role="dialog" aria-modal="true" aria-labelledby="askQ"><div class="box"><p id="askQ">당신의 팔로워 그래픽을 저장하시겠습니까?</p><div class="btns"><button type="button" class="yes" id="askYes">Yes.</button><button type="button" id="askNo">No.</button></div></div></div>
   <div id="notice" role="status"><svg class="warn" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 22 20.5H2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 9.5v5.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17.6" r="1.05" fill="currentColor"/></svg><p>앗, 이미 마이크로 인플루언서의 범위를 넘어섰네요!<br>해당 서비스는 팔로워 10만 명 미만의 나노, 마이크로 인플루언서를 위해 설계되었습니다.</p></div>
 </div>
 <script>
@@ -39,7 +53,7 @@ const MAX=100000;
 const notc=document.getElementById('notice');
 // 일정 시간이 지나면 점·문구가 사라지고 첫 화면(빈 입력 + 깜빡이는 커서)으로
 const SHOW_MS=9000, NOTICE_MS=6000; let idleT=0;
-function idle(ms){clearTimeout(idleT);idleT=setTimeout(reset,ms)}
+function idle(ms){clearTimeout(idleT);if(typeof _done==='function'&&rec&&state==='shown'&&!recWant){_done();return}idleT=setTimeout(reset,ms)}
 function reset(){
   if(state==='edit')return;
   cv.style.transition='opacity 1s ease';cv.style.opacity='0';
@@ -47,10 +61,10 @@ function reset(){
   setTimeout(()=>edit(false,''),1000);
   if(location.hash)history.replaceState(null,'',location.pathname+location.search);  // 주소의 #숫자도 지움
 }
-['pointerdown','keydown','wheel','touchstart'].forEach(ev=>addEventListener(ev,()=>{if(state==='shown')idle(SHOW_MS);else if(state==='notice')idle(NOTICE_MS)},{passive:true}));
+['pointerdown','keydown','wheel','touchstart'].forEach(ev=>addEventListener(ev,()=>{if(ask.classList.contains('on'))return;if(state==='shown')idle(SHOW_MS);else if(state==='notice')idle(NOTICE_MS)},{passive:true}));
 function notice(){
   cancelAnimationFrame(anim);state='notice';inp.blur();inp.readOnly=true;layout=null;sizeCanvas(innerHeight);
-  label.classList.add('hide');setTimeout(()=>notc.classList.add('on'),250);idle(NOTICE_MS);
+  label.classList.add('hide');setTimeout(()=>notc.classList.add('on'),250);if(typeof discardRec==='function')discardRec();idle(NOTICE_MS);
 }
 notc.addEventListener('click',()=>edit(true));
 let layout=null, anim=0, state='edit';
@@ -306,7 +320,7 @@ function rain(L){
   anim=requestAnimationFrame(step);
 }
 function edit(select,preset){
-  clearTimeout(idleT);cv.style.transition='';cv.style.opacity='';
+  clearTimeout(idleT);if(typeof discardRec==='function'&&state!=='edit')discardRec();ask.classList.remove('on');cv.style.transition='';cv.style.opacity='';
   notc.classList.remove('on');label.classList.remove('hide');
   cancelAnimationFrame(anim); state='edit'; inp.readOnly=false; layout=null;
   label.style.transition='opacity .25s';label.style.opacity='0';
@@ -315,12 +329,74 @@ function edit(select,preset){
     label.classList.remove('placed');label.style.cssText='transition:none';label.offsetHeight;label.style.cssText='';
     if(preset!=null)inp.value=preset;
     fit();inp.focus();if(select)inp.select();
+    if(inp.value&&typeof startRec==='function')startRec();   // 바로 숫자를 이어 쳤다면 그때부터 녹화
   },220);
 }
 let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{
   if(!layout||state==='edit')return;
   cancelAnimationFrame(anim);layout=makeLayout(layout.N);sizeCanvas(layout.total);drawAll(layout);placeLabel(layout,false);state='shown';
 },150)});
+
+/* ---------- 자동 녹화: 첫 숫자를 누르는 순간부터 그래픽 완성까지 ----------
+   그래픽이 다 쌓이고 2초 뒤 "팔로워 그래픽을 저장하시겠습니까?" → Yes면 영상 저장 */
+const ask=document.getElementById('ask'), askYes=document.getElementById('askYes'), askNo=document.getElementById('askNo');
+let rec=null, recRAF=0, recStopT=0, recFile=null, recWant=false;
+const rcv=document.createElement('canvas'), rctx=rcv.getContext('2d');
+const pickMime=()=>['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
+function drawFrame(){
+  const W=innerWidth,H=innerHeight,k=rcv.width/W;
+  rctx.setTransform(1,0,0,1,0,0);rctx.fillStyle='#fff';rctx.fillRect(0,0,rcv.width,rcv.height);
+  rctx.setTransform(k,0,0,k,0,0);
+  const cvo=+(getComputedStyle(cv).opacity);
+  if(cvo>0&&cv.width){rctx.globalAlpha=cvo;const d=cv.width/innerWidth;rctx.drawImage(cv,0,scrollY*d,W*d,H*d,0,0,W,H);rctx.globalAlpha=1}
+  const lo=+(getComputedStyle(label).opacity);
+  if(lo>0&&!label.classList.contains('hide')){
+    const r=label.getBoundingClientRect(), base=parseFloat(getComputedStyle(label).fontSize);
+    const m=getComputedStyle(label).transform, sc=m&&m!=='none'?Math.hypot(...m.match(/-?[\d.e]+/g).slice(0,2).map(Number)):1, fs=base*sc;
+    rctx.globalAlpha=lo;rctx.font=`700 ${fs}px KoPubB`;rctx.textBaseline='middle';
+    const y=r.top+r.height/2, w1=rctx.measureText('팔로워').width, x2=r.left+w1+fs*.28;
+    rctx.fillStyle='#111';rctx.fillText('팔로워',r.left,y);
+    rctx.fillStyle='#FF7E96';rctx.fillText(inp.value,x2,y);
+    if(state==='edit'&&Math.floor(performance.now()/530)%2===0){
+      const cx=x2+rctx.measureText(inp.value).width+1;rctx.fillRect(cx,y-fs*.55,Math.max(1,fs*.05),fs*1.1);
+    }
+    rctx.globalAlpha=1;
+  }
+  recRAF=requestAnimationFrame(drawFrame);
+}
+function startRec(){
+  const mime=pickMime(); if(!mime||!rcv.captureStream||rec)return;
+  // 고화질: 화면 해상도(최대 2배) 그대로, 가로 최대 2560px, 60fps, 높은 비트레이트
+  const d=Math.max(2,devicePixelRatio||1), sc=Math.min(d,2560/innerWidth,2560/innerHeight*1.78);
+  rcv.width=Math.round(innerWidth*sc/2)*2;rcv.height=Math.round(innerHeight*sc/2)*2;rctx.imageSmoothingQuality='high';
+  const chunks=[];rec=new MediaRecorder(rcv.captureStream(60),{mimeType:mime,videoBitsPerSecond:24e6});
+  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  rec.onstop=()=>{
+    cancelAnimationFrame(recRAF);
+    const blob=new Blob(chunks,{type:mime.split(';')[0]}), ext=mime.includes('mp4')?'mp4':'webm';
+    recFile=new File([blob],`follower-${num()||'record'}.${ext}`,{type:blob.type});
+    rec=null; if(recWant){recWant=false;openAsk()}
+  };
+  drawFrame();rec.start(200);
+}
+function discardRec(){clearTimeout(recStopT);recWant=false;if(rec){rec.onstop=()=>{cancelAnimationFrame(recRAF)};if(rec.state!=='inactive')rec.stop();rec=null}}
+function openAsk(){clearTimeout(idleT);ask.classList.add('on');askYes.focus()}
+function closeAsk(next){ask.classList.remove('on');idle(next)}
+askYes.addEventListener('click',async e=>{
+  e.stopPropagation();const f=recFile;closeAsk(4000);if(!f)return;
+  if(navigator.canShare&&matchMedia('(hover:none)').matches&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]});return}catch(_){}}
+  const a=document.createElement('a'),u=URL.createObjectURL(f);a.href=u;a.download=f.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);
+});
+askNo.addEventListener('click',e=>{e.stopPropagation();recFile=null;closeAsk(2500)});
+ask.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape')askNo.click()});
+// 첫 숫자 키를 누르면 녹화 시작(빈 화면이 잠깐 찍힌 뒤 숫자가 나타나도록)
+inp.addEventListener('keydown',e=>{
+  if(state==='edit'&&!rec&&!inp.value&&/^\d$/.test(e.key)){e.preventDefault();startRec();const k=e.key;setTimeout(()=>{inp.value=fmt(inp.value+k);fit()},350)}
+},true);
+inp.addEventListener('input',()=>{if(state==='edit'&&!rec&&inp.value)startRec()});   // 모바일 키패드
+// 그래픽이 완성되면 2초 뒤 녹화 종료 → 저장 여부 묻기
+const _done=()=>{if(rec&&state==='shown'&&!recWant){clearTimeout(recStopT);recStopT=setTimeout(()=>{recWant=true;rec.stop()},2000)}};
+
 sizeCanvas(innerHeight);fit();inp.focus();
 fontReady().then(()=>{
   fit();inp.focus();
