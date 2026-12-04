@@ -64,7 +64,9 @@ function reset(){
 ['pointerdown','keydown','wheel','touchstart'].forEach(ev=>addEventListener(ev,()=>{if(ask.classList.contains('on'))return;if(state==='shown')idle(SHOW_MS);else if(state==='notice')idle(NOTICE_MS)},{passive:true}));
 function notice(){
   cancelAnimationFrame(anim);state='notice';inp.blur();inp.readOnly=true;layout=null;sizeCanvas(innerHeight);
-  label.classList.add('hide');setTimeout(()=>notc.classList.add('on'),250);if(typeof discardRec==='function')discardRec();idle(NOTICE_MS);
+  label.classList.add('hide');setTimeout(()=>notc.classList.add('on'),250);
+  if(rec){clearTimeout(recStopT);recStopT=setTimeout(()=>{recWant=true;rec.stop()},1750);return}   // 녹화 중이면 문구까지 담고 저장 여부 묻기
+  idle(NOTICE_MS);
 }
 notc.addEventListener('click',()=>edit(true));
 let layout=null, anim=0, state='edit';
@@ -361,6 +363,19 @@ function drawFrame(){
       const cx=x2+rctx.measureText(inp.value).width+1;rctx.fillRect(cx,y-fs*.55,Math.max(1,fs*.05),fs*1.1);
     }
     rctx.globalAlpha=1;
+  }
+  // 10만 초과 안내 문구 + 경고 아이콘
+  const no=+getComputedStyle(notc).opacity;
+  if(no>0){
+    const p=notc.querySelector('p'), pr=p.getBoundingClientRect(), fs=parseFloat(getComputedStyle(p).fontSize), lines=p.innerText.split('\n');
+    rctx.globalAlpha=no;rctx.font=`700 ${fs}px KoPubB`;rctx.textAlign='center';rctx.textBaseline='middle';rctx.fillStyle='#111';
+    const lh=pr.height/lines.length;lines.forEach((t,i)=>rctx.fillText(t,W/2,pr.top+lh*(i+.5)));
+    const ic=notc.querySelector('svg').getBoundingClientRect(),X=v=>ic.left+v*ic.width/24,Y=v=>ic.top+v*ic.height/24;
+    rctx.strokeStyle=rctx.fillStyle='#FF7E96';rctx.lineWidth=ic.width*1.6/24;rctx.lineJoin='round';rctx.lineCap='round';
+    rctx.beginPath();rctx.moveTo(X(12),Y(3.2));rctx.lineTo(X(22),Y(20.5));rctx.lineTo(X(2),Y(20.5));rctx.closePath();rctx.stroke();
+    rctx.lineWidth=ic.width*1.8/24;rctx.beginPath();rctx.moveTo(X(12),Y(9.5));rctx.lineTo(X(12),Y(14.7));rctx.stroke();
+    rctx.beginPath();rctx.arc(X(12),Y(17.6),ic.width*1.05/24,0,Math.PI*2);rctx.fill();
+    rctx.textAlign='start';rctx.globalAlpha=1;
   }
   recRAF=requestAnimationFrame(drawFrame);
 }
